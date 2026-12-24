@@ -1,7 +1,11 @@
+"""Geocode batches of addresses with the U.S. Census Geocoding Services API."""
+
 import io
 import logging
 import multiprocessing
+from collections.abc import Iterable
 from multiprocessing.pool import ThreadPool
+from typing import Any, ClassVar, TextIO, TypedDict, Unpack, cast
 
 import agate
 import requests
@@ -9,13 +13,34 @@ import requests
 logger = logging.getLogger(__name__)
 
 
+class GeocoderOptions(TypedDict, total=False):
+    """The keyword arguments that `Geocoder` and `geocode` accept."""
+
+    benchmark: str
+    vintage: str
+    return_type: str
+    batch_size: int
+    pooling: bool
+    id: str
+    address: str
+    city: str
+    state: str | None
+    zipcode: str | None
+    encoding: str | None
+    user_agent: str
+
+
 class Geocoder:
-    """
-    Wrapper on the Census Geocoding Services API batch service.
+    """Wrapper on the Census Geocoding Services API batch service.
+
+    Examples:
+        >>> geocoder = Geocoder(batch_size=500, pooling=False)
+        >>> geocoder.batch_size
+        500
     """
 
     URL = "https://geocoding.geo.census.gov/geocoder/geographies/addressbatch"
-    RESULT_HEADER = [
+    RESULT_HEADER: ClassVar[list[str]] = [
         "id",
         "geocoded_address",
         "is_match",
@@ -32,25 +57,45 @@ class Geocoder:
 
     def __init__(
         self,
-        benchmark="Public_AR_Current",
-        vintage="Current_Current",
-        return_type="locations",
-        batch_size=1000,
-        pooling=True,
-        id="id",
-        address="address",
-        city="city",
-        state="state",
-        zipcode="zipcode",
-        encoding=None,
-        user_agent="python-censusbatchgeocoder (https://github.com/datadesk/python-censusbatchgeocoder)",
-    ):
+        benchmark: str = "Public_AR_Current",
+        vintage: str = "Current_Current",
+        return_type: str = "locations",
+        batch_size: int = 1000,
+        pooling: bool = True,
+        id: str = "id",
+        address: str = "address",
+        city: str = "city",
+        state: str | None = "state",
+        zipcode: str | None = "zipcode",
+        encoding: str | None = None,
+        user_agent: str = "python-censusbatchgeocoder (https://github.com/datadesk/python-censusbatchgeocoder)",
+    ) -> None:
+        """Set up a geocoder.
+
+        Args:
+            benchmark: The Census benchmark to geocode against.
+            vintage: The Census vintage to geocode against.
+            return_type: The Census return type, "locations" or "geographies".
+            batch_size: The number of addresses to send in each request.
+            pooling: Whether to send requests in parallel threads.
+            id: The name of the input column with your unique identifier.
+            address: The name of the input column with the street address.
+            city: The name of the input column with the city.
+            state: The name of the input column with the state, or None.
+            zipcode: The name of the input column with the ZIP Code, or None.
+            encoding: The text encoding used when reading a file path.
+            user_agent: The User-Agent header sent to the Census.
+
+        Examples:
+            >>> Geocoder(pooling=False).pooling
+            False
+        """
         self.benchmark = benchmark
         self.vintage = vintage
         self.return_type = return_type
         self.batch_size = batch_size
         self.pooling = pooling
-        self.field_names = {
+        self.field_names: dict[str, Any] = {
             "id": id,
             "address": address,
             "city": city,
@@ -58,12 +103,18 @@ class Geocoder:
             "zipcode": zipcode,
         }
         self.encoding = encoding
-        self.agate_options = {}
+        self.agate_options: dict[str, Any] = {}
         self.user_agent = user_agent
 
-    def get_payload(self):
-        """
-        Returns the payload to include with the geocoder request.
+    def get_payload(self) -> dict[str, str]:
+        """Return the payload to include with the geocoder request.
+
+        Returns:
+            The form fields sent to the Census.
+
+        Examples:
+            >>> Geocoder().get_payload()["benchmark"]
+            'Public_AR_Current'
         """
         return {
             "benchmark": self.benchmark,
@@ -71,9 +122,14 @@ class Geocoder:
             "returntype": self.return_type,
         }
 
-    def get_response(self, address_file):
-        """
-        Returns the raw geocoder result for the provided address file.
+    def get_response(self, address_file: io.StringIO) -> requests.Response:
+        """Return the raw geocoder result for the provided address file.
+
+        Args:
+            address_file: A file object holding the CSV of addresses to send.
+
+        Returns:
+            The response from the Census service.
         """
         files = {"addressFile": ("batch.csv", address_file, "text/csv")}
         headers = {"User-Agent": self.user_agent}
@@ -82,9 +138,18 @@ class Geocoder:
             self.URL, headers=headers, files=files, data=self.get_payload()
         )
 
-    def get_chunks(self, li):
-        """
-        Breaks up the provided list into chunks.
+    def get_chunks(self, li: list[Any]) -> Iterable[list[Any]]:
+        """Break up the provided list into chunks.
+
+        Args:
+            li: The list to split.
+
+        Yields:
+            Successive slices of the list, each at most ``batch_size`` long.
+
+        Examples:
+            >>> list(Geocoder(batch_size=2).get_chunks([1, 2, 3]))
+            [[1, 2], [3]]
         """
         # For item i in a range that is a length of l,
         for i in range(0, len(li), self.batch_size):
@@ -92,9 +157,11 @@ class Geocoder:
             end = i + self.batch_size
             yield li[i:end]
 
-    def _handle_chunk(self, chunk):
-        """
-        Geocodes the provided chunk and appends it to the response file.
+    def _handle_chunk(self, chunk: list[dict[str, Any]]) -> None:
+        """Geocode the provided chunk and append it to the response file.
+
+        Args:
+            chunk: The input rows to geocode.
         """
         io_klass = io.StringIO
 
@@ -129,22 +196,29 @@ class Geocoder:
         # Add the response to what we return
         self.response_file.write(response.text)
 
-    def geocode(self, string_or_stream):
-        """
-        Accepts a file object or path with a batch of addresses and attempts to geocode it.
+    def geocode(
+        self, string_or_stream: str | TextIO | list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        """Accept a file object or path with a batch of addresses and geocode it.
+
+        Args:
+            string_or_stream: A file object, a path to a CSV file, or a list of
+                dictionaries, one per address.
+
+        Returns:
+            The input rows, each combined with the Census results.
         """
         # Depending on what kind of data has been submitted prepare the file object
         if hasattr(string_or_stream, "read"):
             # This if for file objects
-            request_file = string_or_stream
+            request_file = cast("TextIO", string_or_stream)
             request_csv = list(agate.csv.DictReader(request_file, **self.agate_options))
         elif isinstance(string_or_stream, str):
             # This is for strings that should be a path leading to a file
-            if self.encoding:
-                request_file = open(string_or_stream, encoding=self.encoding)
-            else:
-                request_file = open(string_or_stream)
-            request_csv = list(agate.csv.DictReader(request_file, **self.agate_options))
+            with open(string_or_stream, encoding=self.encoding or None) as request_file:
+                request_csv = list(
+                    agate.csv.DictReader(request_file, **self.agate_options)
+                )
         else:
             # Otherwise we assume it's a list of dictionaries ready to go
             request_csv = string_or_stream
@@ -163,7 +237,7 @@ class Geocoder:
         # Loop through the chunks and get results for them one at a time
         if self.pooling:
             cpu_count = multiprocessing.cpu_count()
-            logger.debug(f"Pooling on {cpu_count} CPUs")
+            logger.debug("Pooling on %s CPUs", cpu_count)
             pool = ThreadPool(processes=cpu_count)
             pool.map(self._handle_chunk, request_chunks)
         else:
@@ -209,9 +283,19 @@ class Geocoder:
         return combined_list
 
 
-def geocode(string_or_stream, **kwargs):
-    """
-    Accepts a file object or path with a batch of addresses and attempts to geocode it.
+def geocode(
+    string_or_stream: str | TextIO | list[dict[str, Any]],
+    **kwargs: Unpack[GeocoderOptions],
+) -> list[dict[str, Any]]:
+    """Accept a file object or path with a batch of addresses and geocode it.
+
+    Args:
+        string_or_stream: A file object, a path to a CSV file, or a list of
+            dictionaries, one per address.
+        **kwargs: Options passed to `Geocoder`.
+
+    Returns:
+        The input rows, each combined with the Census results.
     """
     obj = Geocoder(**kwargs)
     return obj.geocode(string_or_stream)
