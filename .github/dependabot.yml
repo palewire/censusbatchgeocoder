@@ -18,6 +18,13 @@ updates:
       python-dependencies:
         patterns: ["*"]
         update-types: ["minor", "patch"]
+    ignore:
+      # docutils 0.23 makes the lock file pull in a very old Sphinx.
+      - dependency-name: "docutils"
+        versions: [">=0.23, <0.24"]
+      # soupsieve 4 makes the lock file pull in a very old beautifulsoup4.
+      - dependency-name: "soupsieve"
+        versions: [">=4, <5"]
 
   - package-ecosystem: "docker"
     directory: "/.devcontainer"
