@@ -7,6 +7,8 @@ import pytest
 
 import censusbatchgeocoder
 
+pytestmark = pytest.mark.unit
+
 HEADER = (
     "id,geocoded_address,is_match,is_exact,returned_address,coordinates,"
     "tiger_line,side,state_fips,county_fips,tract,block"
