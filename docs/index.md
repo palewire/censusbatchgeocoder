@@ -112,7 +112,11 @@ print(results)
 ]
 ```
 
-Any extra metadata fields included in the file are still present in the returned data.
+The returned data keeps extra metadata fields unless their names match result fields.
+For example, if your input includes ``tract``, ``longitude`` or ``latitude``, the geocoder
+issues one ``UserWarning`` per call listing the conflicting names. The results overwrite
+those values, even when an address has no match. Rename these fields before geocoding
+to keep the original values. The input ``id`` is preserved.
 
 So the ``my_metadata`` column here...
 

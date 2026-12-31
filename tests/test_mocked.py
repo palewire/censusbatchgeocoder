@@ -1,5 +1,7 @@
 """Test the geocoder offline by replacing the Census service with a fake."""
 
+import warnings
+from io import StringIO
 from unittest.mock import Mock
 
 import pytest
@@ -80,6 +82,71 @@ def test_payload_and_user_agent(fake_census):
         "returntype": "locations",
     }
     assert "python-censusbatchgeocoder" in fake_census[0]["headers"]["User-Agent"]
+
+
+def test_warn_once_for_overwritten_fields_across_batches(fake_census):
+    rows = [dict(r) for r in ROWS]
+    rows[1].update(tract="old", latitude="old")
+    rows[2].update(tract="old", longitude="old")
+
+    with pytest.warns(UserWarning, match="latitude, longitude, tract") as caught:
+        result = censusbatchgeocoder.geocode(rows, batch_size=1, pooling=False)
+
+    assert len(caught) == 1
+    assert result[1]["tract"] == "1"
+    assert result[1]["latitude"] == 34.0
+    assert result[2]["longitude"] is None
+
+
+def test_csv_warns_for_result_header(fake_census):
+    stream = StringIO("id,address,city,state,zipcode,is_match\n1,X,Y,CA,1,old\n")
+    with pytest.warns(UserWarning, match="is_match"):
+        result = censusbatchgeocoder.geocode(stream, pooling=False)
+    assert result[0]["is_match"] == "Match"
+
+
+@pytest.mark.parametrize("use_wrapper", [False, True])
+def test_warnings_identify_each_caller(fake_census, use_wrapper):
+    """Warnings point to both external call sites for either entry point.
+
+    Args:
+        fake_census: The fake Census service and its recorded requests.
+        use_wrapper: Whether to call the module-level wrapper.
+    """
+    geocode = (
+        censusbatchgeocoder.geocode
+        if use_wrapper
+        else censusbatchgeocoder.Geocoder(pooling=False).geocode
+    )
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("default", UserWarning)
+        geocode([dict(ROWS[0], tract="old")])
+        geocode([dict(ROWS[0], tract="old")])
+
+    assert len(caught) == 2
+    assert all(warning.filename == __file__ for warning in caught)
+    assert caught[0].lineno != caught[1].lineno
+
+
+def test_warning_as_error_prevents_requests(fake_census):
+    """Stop before contacting the Census if warnings are treated as errors.
+
+    Args:
+        fake_census: The fake Census service and its recorded requests.
+    """
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
+        with pytest.raises(UserWarning, match="tract"):
+            censusbatchgeocoder.geocode([dict(ROWS[0], tract="old")], pooling=False)
+    assert fake_census == []
+
+
+def test_preserved_metadata_does_not_warn(fake_census, recwarn):
+    row = dict(ROWS[0], key="2", id="original", Latitude="label")
+    result = censusbatchgeocoder.geocode([row], id="key", pooling=False)
+    assert not recwarn
+    assert result[0]["id"] == "original"
+    assert result[0]["Latitude"] == "label"
 
 
 def test_custom_benchmark_and_vintage_in_payload(fake_census):
