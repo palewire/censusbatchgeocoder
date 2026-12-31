@@ -1,8 +1,10 @@
 """Test the geocoder offline by replacing the Census service with a fake."""
 
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
+import requests
 
 import censusbatchgeocoder
 
@@ -74,3 +76,56 @@ def test_payload_and_user_agent(fake_census):
         "returntype": "locations",
     }
     assert "python-censusbatchgeocoder" in fake_census[0]["headers"]["User-Agent"]
+
+
+def test_custom_benchmark_and_vintage_in_payload(fake_census):
+    """Forward custom Census settings in the request payload.
+
+    Args:
+        fake_census: The fake Census service and its recorded requests.
+    """
+    censusbatchgeocoder.geocode(
+        [dict(ROWS[0])],
+        benchmark="Public_AR_Census2020",
+        vintage="Census2010_Census2020",
+        return_type="geographies",
+        pooling=False,
+    )
+    assert fake_census[0]["data"] == {
+        "benchmark": "Public_AR_Census2020",
+        "vintage": "Census2010_Census2020",
+        "returntype": "geographies",
+    }
+
+
+@pytest.mark.parametrize("pooling", [False, True])
+def test_connection_error_propagates(monkeypatch, pooling):
+    """Surface connection failures with or without parallel requests.
+
+    Args:
+        monkeypatch: The pytest monkeypatch fixture.
+        pooling: Whether to use parallel requests.
+    """
+    monkeypatch.setattr(
+        censusbatchgeocoder.requests,
+        "post",
+        Mock(side_effect=requests.ConnectionError("Census unavailable")),
+    )
+    with pytest.raises(requests.ConnectionError, match="Census unavailable"):
+        censusbatchgeocoder.geocode([dict(ROWS[0])], pooling=pooling)
+
+
+def test_http_error_currently_raises_lookup_error(monkeypatch):
+    """Record the misleading error currently raised for an HTTP failure.
+
+    Args:
+        monkeypatch: The pytest monkeypatch fixture.
+    """
+    response = requests.Response()
+    response.status_code = 503
+    response._content = b"Service unavailable"
+    monkeypatch.setattr(
+        censusbatchgeocoder.requests, "post", Mock(return_value=response)
+    )
+    with pytest.raises(KeyError, match="1"):
+        censusbatchgeocoder.geocode([dict(ROWS[0])], pooling=False)
