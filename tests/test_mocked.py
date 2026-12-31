@@ -1,6 +1,5 @@
 """Test the geocoder offline by replacing the Census service with a fake."""
 
-from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -46,7 +45,10 @@ def fake_census(monkeypatch):
                     f'"{row_id}","x","Match","Exact","x","-118.5,34.0","1","L",'
                     '"06","037","1","1"'
                 )
-        return SimpleNamespace(text="\n".join(out) + "\n")
+        response = requests.Response()
+        response.status_code = 200
+        response._content = ("\n".join(out) + "\n").encode()
+        return response
 
     monkeypatch.setattr(censusbatchgeocoder.requests, "post", fake_post)
     return calls
@@ -117,17 +119,41 @@ def test_connection_error_propagates(monkeypatch, pooling):
         censusbatchgeocoder.geocode([dict(ROWS[0])], pooling=pooling)
 
 
-def test_http_error_currently_raises_lookup_error(monkeypatch):
-    """Record the misleading error currently raised for an HTTP failure.
+@pytest.mark.component
+@pytest.mark.parametrize("pooling", [False, True])
+@pytest.mark.parametrize("status_code", [400, 503])
+def test_http_error_propagates(monkeypatch, pooling, status_code):
+    """Surface the HTTP status and response instead of parsing an error as CSV.
 
     Args:
         monkeypatch: The pytest monkeypatch fixture.
+        pooling: Whether to use parallel requests.
+        status_code: The Census response's HTTP status.
     """
     response = requests.Response()
-    response.status_code = 503
+    response.status_code = status_code
+    response.url = censusbatchgeocoder.Geocoder.URL
     response._content = b"Service unavailable"
     monkeypatch.setattr(
         censusbatchgeocoder.requests, "post", Mock(return_value=response)
     )
-    with pytest.raises(KeyError, match="1"):
-        censusbatchgeocoder.geocode([dict(ROWS[0])], pooling=False)
+    with pytest.raises(requests.HTTPError, match=str(status_code)) as error:
+        censusbatchgeocoder.geocode([dict(ROWS[0])], pooling=pooling)
+    assert error.value.response is response
+    assert error.value.response.status_code == status_code
+
+
+@pytest.mark.component
+@pytest.mark.parametrize("pooling", [False, True])
+def test_successful_response_is_parsed(fake_census, pooling):
+    """Parse a successful response with or without parallel requests.
+
+    Args:
+        fake_census: The fake Census service and its recorded requests.
+        pooling: Whether to use parallel requests.
+    """
+    result = censusbatchgeocoder.geocode([dict(ROWS[0])], pooling=pooling)
+    assert result[0]["id"] == "1"
+    assert result[0]["latitude"] == 34.0
+    assert result[0]["longitude"] == -118.5
+    assert len(fake_census) == 1

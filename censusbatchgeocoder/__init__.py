@@ -160,8 +160,13 @@ class Geocoder:
     def _handle_chunk(self, chunk: list[dict[str, Any]]) -> None:
         """Geocode the provided chunk and append it to the response file.
 
+        HTTP errors from the Census service propagate as `requests.HTTPError`.
+
         Args:
             chunk: The input rows to geocode.
+
+        Examples:
+            >>> Geocoder(pooling=False)._handle_chunk([])  # doctest: +SKIP
         """
         io_klass = io.StringIO
 
@@ -192,6 +197,7 @@ class Geocoder:
         # Request batch from the API
         request_file = io_klass(chunk_file.getvalue())
         response = self.get_response(request_file)
+        response.raise_for_status()
 
         # Add the response to what we return
         self.response_file.write(response.text)
@@ -201,12 +207,18 @@ class Geocoder:
     ) -> list[dict[str, Any]]:
         """Accept a file object or path with a batch of addresses and geocode it.
 
+        HTTP errors from the Census service propagate as `requests.HTTPError`.
+
         Args:
             string_or_stream: A file object, a path to a CSV file, or a list of
                 dictionaries, one per address.
 
         Returns:
             The input rows, each combined with the Census results.
+
+        Examples:
+            >>> Geocoder(pooling=False).geocode([])
+            []
         """
         # Depending on what kind of data has been submitted prepare the file object
         if hasattr(string_or_stream, "read"):
@@ -289,6 +301,8 @@ def geocode(
 ) -> list[dict[str, Any]]:
     """Accept a file object or path with a batch of addresses and geocode it.
 
+    HTTP errors from the Census service propagate as `requests.HTTPError`.
+
     Args:
         string_or_stream: A file object, a path to a CSV file, or a list of
             dictionaries, one per address.
@@ -296,6 +310,10 @@ def geocode(
 
     Returns:
         The input rows, each combined with the Census results.
+
+    Examples:
+        >>> geocode([], pooling=False)
+        []
     """
     obj = Geocoder(**kwargs)
     return obj.geocode(string_or_stream)
