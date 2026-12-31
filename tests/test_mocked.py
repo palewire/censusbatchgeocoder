@@ -8,6 +8,8 @@ import requests
 
 import censusbatchgeocoder
 
+pytestmark = pytest.mark.component
+
 HEADER = (
     "id,geocoded_address,is_match,is_exact,returned_address,coordinates,"
     "tiger_line,side,state_fips,county_fips,tract,block"
