@@ -1,5 +1,6 @@
 """Test the geocoder offline by replacing the Census service with a fake."""
 
+from io import StringIO
 from types import SimpleNamespace
 
 import pytest
@@ -74,3 +75,32 @@ def test_payload_and_user_agent(fake_census):
         "returntype": "locations",
     }
     assert "python-censusbatchgeocoder" in fake_census[0]["headers"]["User-Agent"]
+
+
+def test_warn_once_for_overwritten_fields_across_batches(fake_census):
+    rows = [dict(r) for r in ROWS]
+    rows[1].update(tract="old", latitude="old")
+    rows[2].update(tract="old", longitude="old")
+
+    with pytest.warns(UserWarning, match="latitude, longitude, tract") as caught:
+        result = censusbatchgeocoder.geocode(rows, batch_size=1, pooling=False)
+
+    assert len(caught) == 1
+    assert result[1]["tract"] == "1"
+    assert result[1]["latitude"] == 34.0
+    assert result[2]["longitude"] is None
+
+
+def test_csv_warns_for_result_header(fake_census):
+    stream = StringIO("id,address,city,state,zipcode,is_match\n1,X,Y,CA,1,old\n")
+    with pytest.warns(UserWarning, match="is_match"):
+        result = censusbatchgeocoder.geocode(stream, pooling=False)
+    assert result[0]["is_match"] == "Match"
+
+
+def test_preserved_metadata_does_not_warn(fake_census, recwarn):
+    row = dict(ROWS[0], key="2", id="original", Latitude="label")
+    result = censusbatchgeocoder.geocode([row], id="key", pooling=False)
+    assert not recwarn
+    assert result[0]["id"] == "original"
+    assert result[0]["Latitude"] == "label"

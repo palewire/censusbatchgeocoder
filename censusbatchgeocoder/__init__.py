@@ -3,6 +3,7 @@
 import io
 import logging
 import multiprocessing
+import warnings
 from collections.abc import Iterable
 from multiprocessing.pool import ThreadPool
 from typing import Any, ClassVar, TextIO, TypedDict, Unpack, cast
@@ -222,6 +223,16 @@ class Geocoder:
         else:
             # Otherwise we assume it's a list of dictionaries ready to go
             request_csv = string_or_stream
+
+        # The merge drops the response ID and adds two derived fields.
+        result_fields = set(self.RESULT_HEADER) - {"id"}
+        result_fields.update({"longitude", "latitude"})
+        conflicts = {key for row in request_csv for key in row if key in result_fields}
+        if conflicts:
+            warnings.warn(
+                f"Geocoding results will overwrite input fields: {', '.join(sorted(conflicts))}",
+                stacklevel=2,
+            )
 
         # Break it into chunks
         request_chunks = list(self.get_chunks(request_csv))
