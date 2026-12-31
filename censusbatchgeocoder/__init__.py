@@ -106,6 +106,7 @@ class Geocoder:
         self.encoding = encoding
         self.agate_options: dict[str, Any] = {}
         self.user_agent = user_agent
+        self._warning_stacklevel = 2
 
     def get_payload(self) -> dict[str, str]:
         """Return the payload to include with the geocoder request.
@@ -231,7 +232,7 @@ class Geocoder:
         if conflicts:
             warnings.warn(
                 f"Geocoding results will overwrite input fields: {', '.join(sorted(conflicts))}",
-                stacklevel=2,
+                stacklevel=self._warning_stacklevel,
             )
 
         # Break it into chunks
@@ -309,4 +310,5 @@ def geocode(
         The input rows, each combined with the Census results.
     """
     obj = Geocoder(**kwargs)
+    obj._warning_stacklevel = 3
     return obj.geocode(string_or_stream)
