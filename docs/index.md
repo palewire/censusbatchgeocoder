@@ -45,6 +45,10 @@ Which is then passed in like this:
 results = censusbatchgeocoder.geocode("./my_file.csv")
 ```
 
+If the Census service returns an HTTP error, geocoding raises
+`requests.HTTPError`. Its `response` attribute contains the status code and
+the response from the service. Network errors from `requests` also propagate.
+
 The results are returned with the following columns from the Census
 
 * ``id``: The unique id provided with the record.
