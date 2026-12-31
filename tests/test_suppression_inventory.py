@@ -127,7 +127,7 @@ def test_only_real_comments_count(tmp_path):
 
 
 def test_hidden_and_build_folders_are_skipped(tmp_path):
-    for folder in (".venv", "build", "venv", "env", "ENV", "nested/venv"):
+    for folder in (".venv", "build", "venv", "env", "nested/ENV", "nested/venv"):
         (tmp_path / folder).mkdir(parents=True)
         (tmp_path / folder / "module.py").write_text(ONE)
     assert inventory.scan(tmp_path) == []
